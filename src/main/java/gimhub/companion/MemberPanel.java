@@ -11,6 +11,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.GridLayout;
@@ -801,6 +802,9 @@ public class MemberPanel extends JPanel {
                 graphics.drawString("Stats not synced yet", 10, 20);
                 return;
             }
+            Font panelFont = graphics.getFont();
+            graphics.setFont(panelFont.deriveFont(panelFont.getSize2D() * .875f));
+            FontMetrics levelMetrics = graphics.getFontMetrics();
             for (int index = 0; index < SKILL_ORDER.size(); index++) {
                 String name = SKILL_ORDER.get(index);
                 SkillProgress skill = progress.get(name);
@@ -808,14 +812,22 @@ public class MemberPanel extends JPanel {
                 int y = index / 3 * 32;
                 graphics.drawImage(artwork("skill-background.png"), x, y, null);
                 Skill runeliteSkill = Skill.valueOf(name.toUpperCase(Locale.ROOT));
-                BufferedImage icon = skillIcons.getSkillImage(runeliteSkill, true);
-                graphics.drawImage(icon, x + (28 - icon.getWidth()) / 2, y + (30 - icon.getHeight()) / 2, null);
+                BufferedImage icon = skillIcons.getSkillImage(runeliteSkill);
+                graphics.drawImage(icon, x + (31 - icon.getWidth()) / 2, y + (32 - icon.getHeight()) / 2, null);
+                String level = Integer.toString(skill.getLevel());
+                int levelWidth = levelMetrics.stringWidth(level);
+                int upperLevelX = x + 44 - levelWidth;
+                int lowerLevelX = x + 59 - levelWidth;
+                graphics.setColor(Color.BLACK);
+                graphics.drawString(level, upperLevelX + 1, y + 16);
+                graphics.drawString(level, lowerLevelX + 1, y + 26);
                 graphics.setColor(Color.YELLOW);
-                graphics.drawString(Integer.toString(skill.getLevel()), x + 30, y + 14);
-                graphics.drawString(Integer.toString(skill.getLevel()), x + 43, y + 28);
-                graphics.setColor(Color.getHSBColor(skill.getPercent() / 100f * 100 / 360, 1, .9f));
-                graphics.fillRect(x + 4, y + 30, 54 * skill.getPercent() / 100, 2);
+                graphics.drawString(level, upperLevelX, y + 15);
+                graphics.drawString(level, lowerLevelX, y + 25);
+                graphics.setColor(Color.getHSBColor(skill.getPercent() / 100f * 100 / 360, 1, 1));
+                graphics.fillRect(x + 4, y + 29, 54 * skill.getPercent() / 100, 2);
             }
+            graphics.setFont(panelFont);
             graphics.drawImage(artwork("total-level.png"), 0, 256, null);
             String total = "Total level: "
                     + progress.values().stream()

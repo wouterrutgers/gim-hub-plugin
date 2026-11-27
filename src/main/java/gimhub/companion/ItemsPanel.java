@@ -44,6 +44,7 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.text.DefaultCaret;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.QuantityFormatter;
@@ -83,6 +84,7 @@ public class ItemsPanel extends JPanel {
     private final JTextArea itemName = text("");
     private final JLabel itemTotal = label("");
     private final JPanel owners = stack();
+    private final JScrollPane ownerScroll = new JScrollPane(owners);
     private final JLabel empty = label("No matching items");
     private CompanionData data;
     private List<StockItem> displayed = new ArrayList<>();
@@ -185,7 +187,6 @@ public class ItemsPanel extends JPanel {
         });
         heading.add(close, BorderLayout.EAST);
         details.add(heading, BorderLayout.NORTH);
-        JScrollPane ownerScroll = new JScrollPane(owners);
         ownerScroll.setBorder(BorderFactory.createEmptyBorder());
         ownerScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         ownerScroll.getVerticalScrollBar().setUnitIncrement(16);
@@ -359,6 +360,7 @@ public class ItemsPanel extends JPanel {
     private void select(StockItem item) {
         detailsIdentifier = Objects.equals(detailsIdentifier, item.getIdentifier()) ? null : item.getIdentifier();
         showDetails();
+        ownerScroll.getViewport().setViewPosition(new Point(0, 0));
         grid.repaint();
     }
 
@@ -400,13 +402,14 @@ public class ItemsPanel extends JPanel {
             row.add(quantity, BorderLayout.EAST);
             JTextArea locations = text(containers.entrySet().stream()
                     .map(entry -> entry.getKey() + ": " + QuantityFormatter.formatNumber(entry.getValue()))
-                    .collect(Collectors.joining(", ")));
+                    .collect(Collectors.joining("\n")));
             locations.setForeground(MUTED);
             row.add(locations, BorderLayout.SOUTH);
             row.setBorder(BorderFactory.createEmptyBorder(4, 0, 5, 0));
             owners.add(row);
         });
-        details.setPreferredSize(new Dimension(0, Math.min(190, 64 + breakdown.size() * 48)));
+        details.setPreferredSize(
+                new Dimension(0, Math.min(190, details.getLayout().preferredLayoutSize(details).height)));
         owners.revalidate();
         revalidate();
     }
@@ -544,7 +547,9 @@ public class ItemsPanel extends JPanel {
     }
 
     private static JTextArea text(String value) {
-        JTextArea area = new JTextArea(value);
+        JTextArea area = new JTextArea();
+        ((DefaultCaret) area.getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
+        area.setText(value);
         area.setEditable(false);
         area.setLineWrap(true);
         area.setWrapStyleWord(true);
