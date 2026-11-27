@@ -27,6 +27,7 @@ import net.runelite.http.api.loottracker.LootRecordType;
 public class ActivityTimeline {
     private static final long TRAINING_PAUSE = 15 * 60 * 1000;
     private static final long BOSS_PAUSE = 30 * 60 * 1000;
+    private static final String COLLECTION_LOG_SOURCE = "Collection log";
     private static final Pattern KILL_COUNT = Pattern.compile(
             "Your (?:(.+?) (kill|chest|completion)|completed (.+?)) count is:? ([0-9,]+)", Pattern.CASE_INSENSITIVE);
     private final Map<Skill, Integer> experience = new EnumMap<>(Skill.class);
@@ -36,6 +37,7 @@ public class ActivityTimeline {
     private final Map<String, Integer> killCounts = new HashMap<>();
     private final Map<Integer, Entry> recentLoot = new HashMap<>();
     private final Map<Integer, Integer> recentLootTicks = new HashMap<>();
+    private final Map<Integer, Entry> chambersUnlocks = new HashMap<>();
     private Map<Integer, QuestState> quests;
     private List<Integer> diaryValues;
     private Entry training;
@@ -194,27 +196,29 @@ public class ActivityTimeline {
         for (ItemStack item : event.getItems()) {
             items.merge(itemManager.canonicalize(item.getId()), item.getQuantity(), Integer::sum);
         }
+        boolean chambersChest = CollectionLogManager.isChambersLoot(event);
         long timestamp = System.currentTimeMillis();
         for (Map.Entry<Integer, Integer> item : items.entrySet()) {
-            Entry entry = new Entry(
-                    "loot",
-                    timestamp,
-                    Map.of(
-                            "item_id",
-                            item.getKey(),
-                            "quantity",
-                            item.getValue(),
-                            "value",
-                            itemManager.getItemPrice(item.getKey()) * item.getValue(),
-                            "source",
-                            event.getName(),
-                            "new_collection_item",
-                            false));
-            entry.readyTick = currentTick + CollectionLogManager.UNLOCK_MATCH_TICKS;
+            Entry unlock = chambersChest ? chambersUnlocks.get(item.getKey()) : null;
+            Map<String, Object> data = Map.of(
+                    "item_id",
+                    item.getKey(),
+                    "quantity",
+                    item.getValue(),
+                    "value",
+                    itemManager.getItemPrice(item.getKey()) * item.getValue(),
+                    "source",
+                    event.getName(),
+                    "new_collection_item",
+                    unlock != null);
+            Entry entry = unlock == null ? new Entry("loot", timestamp, data) : unlock;
+            entry.data = data;
+            if (unlock == null) entry.readyTick = currentTick + CollectionLogManager.UNLOCK_MATCH_TICKS;
             recentLoot.put(item.getKey(), entry);
             recentLootTicks.put(item.getKey(), currentTick);
-            changed(entry, timestamp);
+            changed(entry, entry.occurredAt);
         }
+        if (chambersChest) chambersUnlocks.clear();
     }
 
     public synchronized boolean markCollectionItem(int identifier) {
@@ -226,25 +230,36 @@ public class ActivityTimeline {
         return true;
     }
 
+    synchronized void chambersCollectionItem(int identifier) {
+        chambersUnlocks.put(identifier, addCollectionItem(identifier));
+    }
+
+    synchronized void clearChambersUnlocks() {
+        chambersUnlocks.clear();
+    }
+
     public synchronized void collectionItem(int identifier) {
-        if (markCollectionItem(identifier)) return;
+        if (!markCollectionItem(identifier)) addCollectionItem(identifier);
+    }
+
+    private Entry addCollectionItem(int identifier) {
         long timestamp = System.currentTimeMillis();
-        changed(
-                new Entry(
-                        "loot",
-                        timestamp,
-                        Map.of(
-                                "item_id",
-                                identifier,
-                                "quantity",
-                                1,
-                                "value",
-                                0L,
-                                "source",
-                                "Collection log",
-                                "new_collection_item",
-                                true)),
-                timestamp);
+        Entry entry = new Entry(
+                "loot",
+                timestamp,
+                Map.of(
+                        "item_id",
+                        identifier,
+                        "quantity",
+                        1,
+                        "value",
+                        0L,
+                        "source",
+                        COLLECTION_LOG_SOURCE,
+                        "new_collection_item",
+                        true));
+        changed(entry, timestamp);
+        return entry;
     }
 
     public synchronized void onGameTick(int tick) {

@@ -67,6 +67,7 @@ public class CollectionLogManager {
     static final int UNLOCK_MATCH_TICKS = 10;
     private final List<PendingUpdate> pendingUpdates = new ArrayList<>();
     private final Map<Integer, Integer> recentDropTicks = new HashMap<>();
+    private final Map<Integer, ChambersUnlock> chambersUnlocks = new HashMap<>();
     private final Set<Integer> notifiedItems = new HashSet<>();
     private int currentTick;
 
@@ -74,13 +75,20 @@ public class CollectionLogManager {
         private final String type;
         private final Map<Integer, Integer> items;
         private int tick;
-        private boolean awaitingChambersLoot;
         private Integer totalObtained;
 
         private PendingUpdate(String type, Map<Integer, Integer> items, int tick) {
             this.type = type;
             this.items = new LinkedHashMap<>(items);
             this.tick = tick;
+        }
+    }
+
+    private static class ChambersUnlock extends PendingUpdate {
+        private int scannedQuantity;
+
+        private ChambersUnlock(int identifier) {
+            super("unlock", Map.of(identifier, 1), -UNLOCK_MATCH_TICKS - 1);
         }
     }
 
@@ -115,10 +123,15 @@ public class CollectionLogManager {
         Iterator<PendingUpdate> iterator = pendingUpdates.iterator();
         while (iterator.hasNext()) {
             PendingUpdate update = iterator.next();
-            if (update.awaitingChambersLoot
-                    || (update.type.equals("unlock") && currentTick <= update.tick + UNLOCK_MATCH_TICKS)) break;
+            if (update.type.equals("unlock") && currentTick <= update.tick + UNLOCK_MATCH_TICKS) break;
             if (!update.items.isEmpty() || update.totalObtained != null) {
-                if (update.type.equals("unlock")) {
+                if (update.type.equals("scan")) {
+                    chambersUnlocks.forEach((identifier, unlock) -> {
+                        if (!pendingUpdates.contains(unlock)) {
+                            unlock.scannedQuantity = quantityAfterScan(update, identifier, unlock.scannedQuantity);
+                        }
+                    });
+                } else if (update.type.equals("unlock") && !(update instanceof ChambersUnlock)) {
                     for (int identifier : update.items.keySet()) activityTimeline.collectionItem(identifier);
                 }
                 ready.add(new CollectionLogUpdates.Update(update.type, update.items, update.totalObtained));
@@ -142,22 +155,43 @@ public class CollectionLogManager {
             items.merge(identifier, item.getQuantity(), Integer::sum);
             recentDropTicks.put(identifier, currentTick);
         }
-        boolean chambersLoot =
-                event.getType() == LootRecordType.EVENT && event.getName().equals("Chambers of Xeric");
-        items.keySet().removeIf(itemIdentifier -> reconcileUnlock(itemIdentifier, chambersLoot));
-        if (chambersLoot) {
-            for (PendingUpdate update : pendingUpdates) {
-                if (update.awaitingChambersLoot) {
-                    update.awaitingChambersLoot = false;
-                    update.tick = -UNLOCK_MATCH_TICKS - 1;
-                }
-            }
+        if (isChambersLoot(event)) {
+            items.replaceAll(this::chambersDropQuantity);
+            items.values().removeIf(quantity -> quantity == 0);
+            chambersUnlocks.clear();
         }
+        items.keySet().removeIf(this::reconcileUnlock);
         if (!items.isEmpty()) pendingUpdates.add(new PendingUpdate("drop", items, currentTick));
     }
 
+    static boolean isChambersLoot(LootReceived event) {
+        return event.getType() == LootRecordType.EVENT && event.getName().equals("Chambers of Xeric");
+    }
+
+    private int chambersDropQuantity(int identifier, int quantity) {
+        ChambersUnlock unlock = chambersUnlocks.get(identifier);
+        if (unlock == null) return quantity;
+
+        int scannedQuantity = unlock.scannedQuantity;
+        int firstScanIndex = pendingUpdates.indexOf(unlock) + 1;
+        for (PendingUpdate update : pendingUpdates.subList(firstScanIndex, pendingUpdates.size())) {
+            if (update.type.equals("scan")) {
+                scannedQuantity = quantityAfterScan(update, identifier, scannedQuantity);
+            }
+        }
+        if (scannedQuantity == 0) {
+            pendingUpdates.remove(unlock);
+            pendingUpdates.add(unlock);
+        }
+        return Math.max(0, quantity - Math.max(1, scannedQuantity));
+    }
+
+    private int quantityAfterScan(PendingUpdate scan, int identifier, int previousQuantity) {
+        return scan.items.getOrDefault(identifier, scan.totalObtained == null ? previousQuantity : 0);
+    }
+
     /** Returns whether a scan after the matching unlock already includes this acquisition. */
-    protected boolean reconcileUnlock(int itemIdentifier, boolean chambersLoot) {
+    protected boolean reconcileUnlock(int itemIdentifier) {
         boolean matchedUnlock = false;
         boolean alreadyScanned = false;
         Iterator<PendingUpdate> iterator = pendingUpdates.iterator();
@@ -165,7 +199,7 @@ public class CollectionLogManager {
             PendingUpdate update = iterator.next();
             if (update.type.equals("unlock")
                     && update.items.containsKey(itemIdentifier)
-                    && (update.awaitingChambersLoot ? chambersLoot : currentTick <= update.tick + UNLOCK_MATCH_TICKS)) {
+                    && currentTick <= update.tick + UNLOCK_MATCH_TICKS) {
                 activityTimeline.markCollectionItem(itemIdentifier);
                 matchedUnlock = true;
                 iterator.remove();
@@ -201,8 +235,10 @@ public class CollectionLogManager {
         currentTick = client.getTickCount();
         activityTimeline.onGameTick(currentTick);
         recentDropTicks.values().removeIf(tick -> currentTick > tick + UNLOCK_MATCH_TICKS);
-        pendingUpdates.removeIf(
-                update -> update.awaitingChambersLoot && client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON) == 0);
+        if (client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON) == 0) {
+            chambersUnlocks.clear();
+            activityTimeline.clearChambersUnlocks();
+        }
         if (collectionLogTransmitTick == -1
                 || collectionLogTransmitTick + COLLECTION_LOG_TRANSMIT_BUFFER_TICKS >= client.getTickCount()) {
             return;
@@ -326,12 +362,19 @@ public class CollectionLogManager {
         }
 
         if (!notifiedItems.add(itemIdentifier)) return;
-        activityTimeline.markCollectionItem(itemIdentifier);
         if (recentDropTicks.containsKey(itemIdentifier)
-                && currentTick <= recentDropTicks.get(itemIdentifier) + UNLOCK_MATCH_TICKS) return;
-        PendingUpdate update = new PendingUpdate("unlock", Map.of(itemIdentifier, 1), currentTick);
-        update.awaitingChambersLoot = client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON) == 1;
-        pendingUpdates.add(update);
+                && currentTick <= recentDropTicks.get(itemIdentifier) + UNLOCK_MATCH_TICKS) {
+            activityTimeline.markCollectionItem(itemIdentifier);
+            return;
+        }
+        if (client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON) == 1) {
+            activityTimeline.chambersCollectionItem(itemIdentifier);
+            ChambersUnlock unlock = new ChambersUnlock(itemIdentifier);
+            chambersUnlocks.put(itemIdentifier, unlock);
+            pendingUpdates.add(unlock);
+            return;
+        }
+        pendingUpdates.add(new PendingUpdate("unlock", Map.of(itemIdentifier, 1), currentTick));
     }
 
     protected boolean isAdventureLogOpen(Client client) {

@@ -3,6 +3,7 @@ package gimhub;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -24,6 +25,7 @@ import net.runelite.api.events.ScriptPostFired;
 import net.runelite.api.events.ScriptPreFired;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarClientID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
@@ -334,7 +336,7 @@ public class CollectionLogManagerTest {
     }
 
     @Test
-    public void leavingChambersAfterLogoutDoesNotBlockLaterDrops() {
+    public void leavingChambersAfterLogoutKeepsTheUnlockAndDoesNotBlockLaterDrops() {
         when(client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON)).thenReturn(1);
         chatNotification("Torn prayer scroll", 21047);
 
@@ -346,8 +348,16 @@ public class CollectionLogManagerTest {
         loot(6739, 1);
 
         assertEquals(
-                List.of(Map.of("type", "drop", "items", List.of(Map.of("item_id", 6739, "quantity", 1)))),
+                List.of(
+                        Map.of("type", "unlock", "items", List.of(Map.of("item_id", 21047, "quantity", 1))),
+                        Map.of("type", "drop", "items", List.of(Map.of("item_id", 6739, "quantity", 1)))),
                 flattenedUpdates());
+        assertEquals(
+                "Collection log", ((Map<?, ?>) activityUpdates().updates.get(0).get("data")).get("source"));
+
+        when(client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON)).thenReturn(1);
+        chambersLoot(21047, 1);
+        assertEquals("drop", flattenedUpdates().get(0).get("type"));
     }
 
     @Test
@@ -366,29 +376,48 @@ public class CollectionLogManagerTest {
     }
 
     @Test
-    public void chambersChatUnlockWaitsForDelayedChestLoot() {
+    public void chambersChatUnlockPublishesImmediatelyAndDelayedChestLootUpdatesTheSameActivity() {
         when(client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON)).thenReturn(1);
-        chatNotification("Torn prayer scroll", 21047);
-
-        when(client.getTickCount()).thenReturn(11);
-        collectionLogManager.onGameTick(client);
-        assertNull(flattenedValue());
+        when(itemManager.getItemPrice(ItemID.ELDER_MAUL)).thenReturn(50_000_000L);
+        chatNotification("Elder maul", ItemID.ELDER_MAUL);
+        Map<String, Object> unlockUpdate =
+                Map.of("type", "unlock", "items", List.of(Map.of("item_id", ItemID.ELDER_MAUL, "quantity", 1)));
+        assertEquals(List.of(unlockUpdate), flattenedUpdates());
+        ActivityUpdates initial = activityUpdates();
+        Map<String, Object> unlock = initial.updates.get(0);
+        assertEquals("Collection log", ((Map<?, ?>) unlock.get("data")).get("source"));
+        collectionLogManager.activityTimeline.acknowledge(initial);
         when(client.getTickCount()).thenReturn(100);
         collectionLogManager.onGameTick(client);
-        assertNull(flattenedValue());
 
-        chambersLoot(21047, 1);
+        chambersLoot(ItemID.ELDER_MAUL, 1);
+        assertEquals(List.of(unlockUpdate), flattenedUpdates());
+        ActivityUpdates enriched = activityUpdates();
+        assertEquals(1, enriched.updates.size());
+        Map<String, Object> drop = enriched.updates.get(0);
+        assertEquals(unlock.get("id"), drop.get("id"));
+        assertEquals(unlock.get("started_at"), drop.get("started_at"));
+        assertTrue((int) drop.get("revision") > (int) unlock.get("revision"));
         assertEquals(
-                List.of(Map.of("type", "drop", "items", List.of(Map.of("item_id", 21047, "quantity", 1)))),
-                flattenedUpdates());
-        assertNull(flattenedValue());
+                Map.of(
+                        "item_id",
+                        ItemID.ELDER_MAUL,
+                        "quantity",
+                        1,
+                        "value",
+                        50_000_000L,
+                        "source",
+                        "Chambers of Xeric",
+                        "new_collection_item",
+                        true),
+                drop.get("data"));
 
-        chambersLoot(21047, 1);
+        chambersLoot(ItemID.ELDER_MAUL, 1);
         assertEquals("drop", flattenedUpdates().get(0).get("type"));
     }
 
     @Test
-    public void chambersPopupUnlockWaitsAndDeduplicatesChatNotification() {
+    public void chambersPopupUnlockPublishesImmediatelyAndDeduplicatesChatNotification() {
         when(client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON)).thenReturn(1);
         when(client.getVarcStrValue(VarClientID.NOTIFICATION_TITLE)).thenReturn("Collection log");
         when(client.getVarcStrValue(VarClientID.NOTIFICATION_MAIN)).thenReturn("New item:<br>Torn prayer scroll");
@@ -396,40 +425,38 @@ public class CollectionLogManagerTest {
         collectionLogManager.onScriptPreFired(client, new ScriptPreFired(ScriptID.NOTIFICATION_START), itemResolver);
         collectionLogManager.onScriptPreFired(client, new ScriptPreFired(ScriptID.NOTIFICATION_DELAY), itemResolver);
 
-        when(client.getTickCount()).thenReturn(11);
-        collectionLogManager.onGameTick(client);
-        assertNull(flattenedValue());
+        assertEquals(
+                List.of(Map.of("type", "unlock", "items", List.of(Map.of("item_id", 21047, "quantity", 1)))),
+                flattenedUpdates());
         chatNotification("Torn prayer scroll", 21047);
         assertNull(flattenedValue());
-
-        chambersLoot(21047, 1);
-        assertEquals(
-                List.of(Map.of("type", "drop", "items", List.of(Map.of("item_id", 21047, "quantity", 1)))),
-                flattenedUpdates());
-        assertNull(flattenedValue());
+        assertEquals(1, activityUpdates().updates.size());
     }
 
     @Test
-    public void chambersChestReleasesUnmatchedPetUnlockImmediately() {
+    public void chambersPetUnlockPublishesImmediatelyAndStaysSeparateFromChestLoot() {
         when(client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON)).thenReturn(1);
         chatNotification("Olmlet", 20851);
         chatNotification("Torn prayer scroll", 21047);
-        assertNull(flattenedValue());
-
-        when(client.getTickCount()).thenReturn(2);
-        chambersLoot(21047, 1);
         assertEquals(
                 List.of(
                         Map.of("type", "unlock", "items", List.of(Map.of("item_id", 20851, "quantity", 1))),
-                        Map.of("type", "drop", "items", List.of(Map.of("item_id", 21047, "quantity", 1)))),
+                        Map.of("type", "unlock", "items", List.of(Map.of("item_id", 21047, "quantity", 1)))),
                 flattenedUpdates());
-        assertNull(flattenedValue());
+
+        chambersLoot(21047, 1);
+        assertEquals(
+                List.of(Map.of("type", "unlock", "items", List.of(Map.of("item_id", 21047, "quantity", 1)))),
+                flattenedUpdates());
+        assertEquals(
+                "Collection log", ((Map<?, ?>) activityUpdates().updates.get(0).get("data")).get("source"));
     }
 
     @Test
-    public void chambersScanStaysPendingAndIncludesDelayedChestLoot() {
+    public void chambersScanCanPublishBeforeChestLootWithoutCountingItTwice() {
         when(client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON)).thenReturn(1);
         chatNotification("Torn prayer scroll", 21047);
+        assertEquals("unlock", flattenedUpdates().get(0).get("type"));
         collectionLogManager.onScriptPostFired(client, new ScriptPostFired(7797));
         ScriptEvent scriptEvent = mock(ScriptEvent.class);
         when(scriptEvent.getArguments()).thenReturn(new Object[] {null, 21047, 1});
@@ -439,13 +466,12 @@ public class CollectionLogManagerTest {
 
         when(client.getTickCount()).thenReturn(11);
         collectionLogManager.onGameTick(client);
-        assertNull(flattenedValue());
-
-        when(client.getTickCount()).thenReturn(20);
-        chambersLoot(21047, 1);
         assertEquals(
                 List.of(Map.of("type", "scan", "items", List.of(Map.of("item_id", 21047, "quantity", 1)))),
                 flattenedUpdates());
+
+        when(client.getTickCount()).thenReturn(20);
+        chambersLoot(21047, 1);
         assertNull(flattenedValue());
     }
 
@@ -459,13 +485,13 @@ public class CollectionLogManagerTest {
         collectionLogManager.storeCollectionLogItem(21047, 1);
         when(client.getTickCount()).thenReturn(3);
         collectionLogManager.onGameTick(client);
-        assertNull(flattenedValue());
 
         collectionLogManager.storeCollectionLogItem(6739, 2);
         chambersLoot(21047, 1);
 
         assertEquals(
                 List.of(
+                        Map.of("type", "unlock", "items", List.of(Map.of("item_id", 21047, "quantity", 1))),
                         Map.of(
                                 "type",
                                 "scan",
@@ -545,6 +571,12 @@ public class CollectionLogManagerTest {
         Map<String, APISerializable> flattened = new HashMap<>();
         collectionLogManager.flatten(flattened);
         return flattened.get("collection_log_updates");
+    }
+
+    private ActivityUpdates activityUpdates() {
+        Map<String, APISerializable> flattened = new HashMap<>();
+        collectionLogManager.activityTimeline.flatten(flattened);
+        return (ActivityUpdates) flattened.get("activity_updates");
     }
 
     private List<Map<String, Object>> flattenedUpdates() {
