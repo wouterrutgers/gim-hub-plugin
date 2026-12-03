@@ -60,6 +60,9 @@ public class GimHubPlugin extends Plugin {
     @Inject
     private GimHubConfig config;
 
+    @Inject
+    private ConfigManager configManager;
+
     private NavigationButton companionNavigation;
     private volatile int companionGeneration;
 
@@ -190,6 +193,7 @@ public class GimHubPlugin extends Plugin {
         state.itemRepository.onGameTick(client, itemManager);
 
         state.collectionLogManager.onGameTick(client);
+        state.collectionLogStats.update(client, configManager);
 
         // It seems onGameTick runs after all other subscribed callbacks, so this is a good spot to stage all the state
         // changes.

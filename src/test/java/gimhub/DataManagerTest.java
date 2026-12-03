@@ -46,6 +46,7 @@ import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
+import net.runelite.client.config.ConfigManager;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.loottracker.LootReceived;
@@ -436,6 +437,7 @@ public class DataManagerTest {
         GimHubPlugin plugin = new GimHubPlugin();
         setField(plugin, "client", client);
         setField(plugin, "dataManager", dataManager);
+        setField(plugin, "configManager", mock(ConfigManager.class));
         ItemManager itemManager = mock(ItemManager.class);
         doReturn(mock(ItemComposition.class)).when(itemManager).getItemComposition(ArgumentMatchers.anyInt());
         setField(plugin, "itemManager", itemManager);

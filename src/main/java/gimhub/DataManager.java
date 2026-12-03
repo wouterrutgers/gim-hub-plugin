@@ -61,6 +61,7 @@ public class DataManager {
         public final ItemRepository itemRepository;
         public final AchievementRepository achievementRepository;
         public final CollectionLogManager collectionLogManager;
+        public final CollectionLogStats collectionLogStats;
         public final ActivityTimeline activityTimeline;
 
         private FlatState flatten() {
@@ -73,6 +74,7 @@ public class DataManager {
             itemRepository.flatten(flat);
             achievementRepository.flatten(flat);
             collectionLogManager.flatten(flat);
+            collectionLogStats.flatten(flat);
             activityTimeline.flatten(flat);
 
             flat.entrySet().removeIf(e -> e.getValue() == null);
@@ -89,6 +91,7 @@ public class DataManager {
             this.itemRepository = new ItemRepository();
             this.achievementRepository = new AchievementRepository();
             this.collectionLogManager = new CollectionLogManager();
+            this.collectionLogStats = new CollectionLogStats();
             this.activityTimeline = collectionLogManager.activityTimeline;
         }
     }
