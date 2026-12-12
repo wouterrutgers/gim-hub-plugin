@@ -423,7 +423,7 @@ public class CollectionLogManagerTest {
         when(client.getVarcStrValue(VarClientID.NOTIFICATION_MAIN)).thenReturn("New item:<br>Torn prayer scroll");
         when(itemResolver.findItemIdentifier("Torn prayer scroll")).thenReturn(21047);
         collectionLogManager.onScriptPreFired(client, new ScriptPreFired(ScriptID.NOTIFICATION_START), itemResolver);
-        collectionLogManager.onScriptPreFired(client, new ScriptPreFired(ScriptID.NOTIFICATION_DELAY), itemResolver);
+        collectionLogManager.onScriptPreFired(client, new ScriptPreFired(ScriptID.NOTIFICATION_START), itemResolver);
 
         assertEquals(
                 List.of(Map.of("type", "unlock", "items", List.of(Map.of("item_id", 21047, "quantity", 1)))),

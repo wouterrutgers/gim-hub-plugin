@@ -244,7 +244,7 @@ public class GimHubPlugin extends Plugin {
         state.itemRepository.onMenuOptionClicked(client, event, itemManager);
     }
 
-    @Subscribe
+    @Subscribe(priority = 1)
     private void onScriptPreFired(ScriptPreFired event) {
         PlayerState state = dataManager.getMaybeResetState(client);
         if (state == null) return;

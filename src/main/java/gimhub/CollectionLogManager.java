@@ -37,7 +37,7 @@ public class CollectionLogManager {
     private static final int COLLECTION_LOG_SETUP_SCRIPT = 7797;
     private static final int COLLECTION_INITIALIZATION_SCRIPT = 2240;
     private static final int COLLECTION_LOG_TRANSMIT_BUFFER_TICKS = 2;
-    private static final int COLLECTION_LOG_NOTIFICATION_PREFIX_LENGTH = "New item:".length();
+    private static final String COLLECTION_LOG_NOTIFICATION_PREFIX = "New item:";
     private static final Pattern NEW_ITEM_MESSAGE_PATTERN =
             Pattern.compile("New item added to your collection log: (?<itemName>(.*))");
     private static final Set<String> IGNORED_NOTIFICATION_ITEMS = Set.of(
@@ -94,7 +94,6 @@ public class CollectionLogManager {
 
     private boolean automaticCollectionLogRetrieval = false;
     private PendingUpdate automaticScan;
-    private boolean collectionLogNotificationStarted = false;
     private int collectionLogTransmitTick = -1;
 
     public synchronized void storeCollectionLogItem(int itemIdentifier, int quantity) {
@@ -223,7 +222,6 @@ public class CollectionLogManager {
     protected synchronized void resetTransientState() {
         automaticCollectionLogRetrieval = false;
         automaticScan = null;
-        collectionLogNotificationStarted = false;
         collectionLogTransmitTick = -1;
         pendingUpdates.stream()
                 .filter(update -> update.type.equals("unlock"))
@@ -281,28 +279,17 @@ public class CollectionLogManager {
             return;
         }
 
-        if (event.getScriptId() == ScriptID.NOTIFICATION_START) {
-            collectionLogNotificationStarted = true;
-            return;
-        }
-
-        if (event.getScriptId() != ScriptID.NOTIFICATION_DELAY) {
-            return;
-        }
-
-        String title = client.getVarcStrValue(VarClientID.NOTIFICATION_TITLE);
-        boolean notificationStarted = collectionLogNotificationStarted;
-        collectionLogNotificationStarted = false;
-
-        if (!notificationStarted || !"Collection log".equalsIgnoreCase(title)) {
+        if (event.getScriptId() != ScriptID.NOTIFICATION_START
+                || !"Collection log".equalsIgnoreCase(client.getVarcStrValue(VarClientID.NOTIFICATION_TITLE))) {
             return;
         }
 
         String message = sanitize(client.getVarcStrValue(VarClientID.NOTIFICATION_MAIN));
-        handleNewCollectionLogItem(
-                client,
-                message.substring(COLLECTION_LOG_NOTIFICATION_PREFIX_LENGTH).trim(),
-                collectionLogItemResolver);
+        if (message.startsWith(COLLECTION_LOG_NOTIFICATION_PREFIX)) {
+            String itemName = message.substring(COLLECTION_LOG_NOTIFICATION_PREFIX.length())
+                    .trim();
+            handleNewCollectionLogItem(client, itemName, collectionLogItemResolver);
+        }
     }
 
     public synchronized void onScriptPostFired(Client client, ScriptPostFired event) {
