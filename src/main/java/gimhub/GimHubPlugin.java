@@ -29,7 +29,7 @@ import net.runelite.client.util.ImageUtil;
 @Slf4j
 @PluginDescriptor(name = "GIM hub")
 public class GimHubPlugin extends Plugin {
-    static final String VERSION = "1.18.1";
+    static final String VERSION = "1.19.0";
 
     @Inject
     private Client client;
