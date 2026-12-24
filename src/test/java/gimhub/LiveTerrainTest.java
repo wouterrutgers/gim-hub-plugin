@@ -13,6 +13,8 @@ import net.runelite.api.Client;
 import net.runelite.api.DynamicObject;
 import net.runelite.api.GameObject;
 import net.runelite.api.ObjectComposition;
+import net.runelite.api.Point;
+import net.runelite.api.Renderable;
 import net.runelite.api.SceneTilePaint;
 import net.runelite.api.Tile;
 import net.runelite.api.WorldView;
@@ -126,6 +128,48 @@ public class LiveTerrainTest {
                         .getAsInt());
 
         when(definition.getImpostor()).thenReturn(null);
+        JsonArray removed = update(false);
+        assertEquals(1, removed.size());
+        assertFalse(removed.get(0).getAsJsonObject().getAsJsonObject("source").has("objects"));
+    }
+
+    @Test
+    public void scenerySpanningChunksMovesToTheRemainingChunkAndDespawns() {
+        move(0);
+        Tile[][][] tiles = new Tile[1][48][8];
+        Tile left = tiles[0][7][0] = mock(Tile.class);
+        Tile right = tiles[0][8][0] = mock(Tile.class);
+        when(view.getScene().getTiles()).thenReturn(tiles);
+        when(left.getGameObjects()).thenReturn(new GameObject[0]);
+        when(right.getGameObjects()).thenReturn(new GameObject[0]);
+        JsonArray initial = update(true);
+
+        GameObject tree = mock(GameObject.class);
+        when(tree.getWorldView()).thenReturn(view);
+        when(tree.getSceneMinLocation()).thenReturn(new Point(7, 0));
+        when(tree.getSceneMaxLocation()).thenReturn(new Point(8, 0));
+        when(tree.sizeX()).thenReturn(2);
+        when(tree.getHash()).thenReturn(2L << 16);
+        when(tree.getRenderable()).thenReturn(mock(Renderable.class));
+        when(left.getGameObjects()).thenReturn(new GameObject[] {tree});
+        when(right.getGameObjects()).thenReturn(new GameObject[] {tree});
+        terrain.sceneryChanged(tree);
+        when(client.getTickCount()).thenReturn(1, 2, 3);
+        JsonArray spawned = update(false);
+        assertEquals(1, spawned.size());
+        assertEquals(
+                initial.get(0).getAsJsonObject().get("id"),
+                spawned.get(0).getAsJsonObject().get("id"));
+
+        move(44);
+        JsonArray moved = update(false);
+        JsonObject retained = moved.get(1).getAsJsonObject();
+        assertEquals(initial.get(1).getAsJsonObject().get("id"), retained.get("id"));
+        assertEquals(
+                1, retained.getAsJsonObject("source").getAsJsonArray("objects").size());
+
+        when(right.getGameObjects()).thenReturn(new GameObject[0]);
+        terrain.sceneryChanged(tree);
         JsonArray removed = update(false);
         assertEquals(1, removed.size());
         assertFalse(removed.get(0).getAsJsonObject().getAsJsonObject("source").has("objects"));

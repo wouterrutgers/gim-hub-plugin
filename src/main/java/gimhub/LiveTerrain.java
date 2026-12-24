@@ -21,6 +21,7 @@ import net.runelite.api.GameObject;
 import net.runelite.api.GroundObject;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.Perspective;
+import net.runelite.api.Point;
 import net.runelite.api.Renderable;
 import net.runelite.api.Scene;
 import net.runelite.api.SceneTilePaint;
@@ -62,6 +63,10 @@ final class LiveTerrain {
         final int rotation;
 
         private int[] objects = new int[0];
+        private final List<TileObject> dynamic = new ArrayList<>();
+        private final List<GameObject> shared = new ArrayList<>();
+        private boolean dirty = true;
+        private int staticLength;
         private int length;
         private boolean changed = true;
         private boolean fresh = true;
@@ -168,9 +173,47 @@ final class LiveTerrain {
     private int lastTick;
     private Map<Integer, Chunk> chunks = Map.of();
     private final Set<GameObject> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<GameObject> claimed = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final List<TileObject> deck = new ArrayList<>();
+    private Scene boatScene;
+    private int boatPlane;
 
     LiveTerrain(Client client) {
         this.client = client;
+    }
+
+    private static int chunkId(int level, int x, int y) {
+        return 1 + (level * WIDTH + x / SIZE) * WIDTH + y / SIZE;
+    }
+
+    void sceneryChanged(TileObject object) {
+        WorldView view = object.getWorldView();
+        if (view != client.getTopLevelWorldView()) {
+            if (view.getScene() == boatScene) boatScene = null;
+            return;
+        }
+        // Bridges and visible upper tiles contribute to the current plane's chunk.
+        if (object instanceof GameObject) {
+            invalidate((GameObject) object);
+        } else {
+            LocalPoint point = object.getLocalLocation();
+            invalidate(point.getSceneX(), point.getSceneY());
+        }
+    }
+
+    private void invalidate(GameObject game) {
+        Point min = game.getSceneMinLocation();
+        Point max = game.getSceneMaxLocation();
+        for (int x = min.getX() / SIZE * SIZE; x <= max.getX(); x += SIZE) {
+            for (int y = min.getY() / SIZE * SIZE; y <= max.getY(); y += SIZE) {
+                invalidate(x, y);
+            }
+        }
+    }
+
+    private void invalidate(int x, int y) {
+        Chunk chunk = chunks.get(chunkId(plane, x, y));
+        if (chunk != null) chunk.dirty = true;
     }
 
     JsonArray update(boolean snapshot, LocalPoint point, WorldView boat) {
@@ -196,28 +239,32 @@ final class LiveTerrain {
             centerX = x;
             centerY = y;
             Map<Integer, Chunk> previous = chunks;
-            if (reset) chunks = Map.of();
+            if (reset) {
+                chunks = Map.of();
+                claimed.clear();
+            }
             chunks = select(tiles, view);
-            if (!snapshot) {
-                for (int id : previous.keySet()) {
-                    if (!chunks.containsKey(id)) delta.add(-id);
+            for (Chunk old : previous.values()) {
+                if (!snapshot && !chunks.containsKey(old.id)) delta.add(-old.id);
+                if (reset || chunks.get(old.id) == old) continue;
+                // Another visible chunk can take over an object when its owner leaves range.
+                for (GameObject game : old.shared) {
+                    claimed.remove(game);
+                    invalidate(game);
                 }
             }
         }
 
         moving.clear();
-        seen.clear();
         byte[][][] settings = view.getTileSettings();
         int[][][] heights = view.isInstance() ? view.getTileHeights() : null;
         for (Chunk chunk : chunks.values()) {
             if (chunk.level == plane) {
                 int previous = chunk.length;
-                chunk.length = 0;
-                for (int i = chunk.x; i < chunk.x + SIZE && i < tiles[plane].length; i++) {
-                    for (int j = chunk.y; j < chunk.y + SIZE && j < tiles[plane][i].length; j++) {
-                        visit(chunk, tiles, settings, i, j);
-                    }
-                }
+                if (chunk.dirty) populate(chunk, tiles, settings);
+                // Impostors and animations can change without a spawn or despawn.
+                chunk.length = chunk.staticLength;
+                for (TileObject object : chunk.dynamic) place(chunk, object);
                 if (chunk.length != previous) chunk.changed = true;
             }
             if (snapshot || chunk.changed) {
@@ -227,7 +274,14 @@ final class LiveTerrain {
             chunk.changed = false;
         }
         // Boat pieces move with the deck, independently of the surrounding terrain chunks.
-        if (boat != null) {
+        if (boat == null) {
+            boatScene = null;
+            deck.clear();
+        } else if (boatScene != boat.getScene() || boatPlane != boat.getPlane()) {
+            boatScene = boat.getScene();
+            boatPlane = boat.getPlane();
+            deck.clear();
+            seen.clear();
             // The hull is below the walkable deck.
             Tile[][][] levels = boat.getScene().getTiles();
             for (int level = 0; level <= boat.getPlane(); level++) {
@@ -238,6 +292,7 @@ final class LiveTerrain {
                 }
             }
         }
+        for (TileObject object : deck) place(null, object);
         return snapshot || delta.size() != 0 ? delta : null;
     }
 
@@ -270,7 +325,7 @@ final class LiveTerrain {
                     int region = (chunkX >> 3) * 256 + (chunkY >> 3);
                     int packed = region * 256 + planeId * 64 + (chunkX & 7) * 8 + (chunkY & 7);
                     // The same template can appear more than once in an instance.
-                    int id = 1 + (level * WIDTH + x / SIZE) * WIDTH + y / SIZE;
+                    int id = chunkId(level, x, y);
                     Chunk chunk = chunks.get(id);
                     if (chunk == null || chunk.template != packed || chunk.rotation != rotation) {
                         chunk = new Chunk(id, level, x, y, packed, rotation);
@@ -280,6 +335,21 @@ final class LiveTerrain {
             }
         }
         return next;
+    }
+
+    private void populate(Chunk chunk, Tile[][][] tiles, byte[][][] settings) {
+        for (GameObject game : chunk.shared) claimed.remove(game);
+        chunk.shared.clear();
+        chunk.dynamic.clear();
+        chunk.length = 0;
+        seen.clear();
+        for (int i = chunk.x; i < chunk.x + SIZE && i < tiles[plane].length; i++) {
+            for (int j = chunk.y; j < chunk.y + SIZE && j < tiles[plane][i].length; j++) {
+                visit(chunk, tiles, settings, i, j);
+            }
+        }
+        chunk.staticLength = chunk.length;
+        chunk.dirty = false;
     }
 
     private void visit(Chunk chunk, Tile[][][] tiles, byte[][][] settings, int x, int y) {
@@ -299,14 +369,45 @@ final class LiveTerrain {
 
     private void collect(Chunk chunk, Tile tile) {
         WallObject wall = tile.getWallObject();
-        if (wall != null) {
+        if (wall != null) collect(chunk, wall, wall.getRenderable1(), wall.getRenderable2());
+        GroundObject ground = tile.getGroundObject();
+        if (ground != null) collect(chunk, ground, ground.getRenderable(), null);
+        DecorativeObject decor = tile.getDecorativeObject();
+        if (decor != null) collect(chunk, decor, decor.getRenderable(), decor.getRenderable2());
+        for (GameObject game : tile.getGameObjects()) {
+            // GameObject slots can contain actors. TileObject hash type 2 is scenery only.
+            if (game == null || ((game.getHash() >>> 16) & 7) != 2 || !seen.add(game)) continue;
+            if (chunk != null && spansChunks(game)) {
+                if (!claimed.add(game)) continue;
+                chunk.shared.add(game);
+            }
+            collect(chunk, game, game.getRenderable(), null);
+        }
+    }
+
+    private static boolean spansChunks(GameObject game) {
+        if (game.sizeX() <= 1 && game.sizeY() <= 1) return false;
+        Point min = game.getSceneMinLocation();
+        Point max = game.getSceneMaxLocation();
+        return min.getX() / SIZE != max.getX() / SIZE || min.getY() / SIZE != max.getY() / SIZE;
+    }
+
+    private void collect(Chunk chunk, TileObject object, Renderable first, Renderable second) {
+        if (chunk == null) deck.add(object);
+        else if (first instanceof DynamicObject || second instanceof DynamicObject) chunk.dynamic.add(object);
+        else place(chunk, object);
+    }
+
+    private void place(Chunk chunk, TileObject object) {
+        if (object instanceof WallObject) {
+            WallObject wall = (WallObject) object;
             add(chunk, wall, wall.getRenderable1(), wall.getConfig(), 0, 0, 0, 0);
             add(chunk, wall, wall.getRenderable2(), wall.getConfig(), 1, 0, 0, 0);
-        }
-        GroundObject ground = tile.getGroundObject();
-        if (ground != null) add(chunk, ground, ground.getRenderable(), ground.getConfig(), 0, 0, 0, 0);
-        DecorativeObject decor = tile.getDecorativeObject();
-        if (decor != null) {
+        } else if (object instanceof GroundObject) {
+            GroundObject ground = (GroundObject) object;
+            add(chunk, ground, ground.getRenderable(), ground.getConfig(), 0, 0, 0, 0);
+        } else if (object instanceof DecorativeObject) {
+            DecorativeObject decor = (DecorativeObject) object;
             add(chunk, decor, decor.getRenderable(), decor.getConfig(), 0, 0, decor.getXOffset(), decor.getYOffset());
             add(
                     chunk,
@@ -317,12 +418,9 @@ final class LiveTerrain {
                     0,
                     decor.getXOffset2(),
                     decor.getYOffset2());
-        }
-        for (GameObject game : tile.getGameObjects()) {
-            // GameObject slots can contain actors. TileObject hash type 2 is scenery only.
-            if (game != null && ((game.getHash() >>> 16) & 7) == 2 && seen.add(game)) {
-                add(chunk, game, game.getRenderable(), game.getConfig(), 0, game.getModelOrientation(), 0, 0);
-            }
+        } else {
+            GameObject game = (GameObject) object;
+            add(chunk, game, game.getRenderable(), game.getConfig(), 0, game.getModelOrientation(), 0, 0);
         }
     }
 

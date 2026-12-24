@@ -23,6 +23,7 @@ import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.TileObject;
 import net.runelite.api.events.HitsplatApplied;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayPosition;
@@ -200,6 +201,10 @@ final class LiveStream extends Overlay {
 
     private synchronized void disconnectIfCurrent(WebSocket ws) {
         if (socket == ws) disconnect();
+    }
+
+    synchronized void sceneryChanged(TileObject object) {
+        if (capture != null) capture.terrain.sceneryChanged(object);
     }
 
     synchronized void onHitsplatApplied(HitsplatApplied event) {

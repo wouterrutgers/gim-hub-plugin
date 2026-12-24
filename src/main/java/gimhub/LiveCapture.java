@@ -47,7 +47,7 @@ final class LiveCapture {
     private static final int RANGE = 12 * Perspective.LOCAL_TILE_SIZE;
 
     private final Client client;
-    private final LiveTerrain terrain;
+    final LiveTerrain terrain;
     private final Map<String, Integer> members = new HashMap<>();
     private final Map<Actor, List<Hitsplat>> hits = new IdentityHashMap<>();
     private final long started = System.nanoTime();

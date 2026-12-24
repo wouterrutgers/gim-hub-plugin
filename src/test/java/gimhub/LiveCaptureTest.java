@@ -23,6 +23,7 @@ import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
 import net.runelite.api.NpcOverrides;
 import net.runelite.api.Player;
+import net.runelite.api.Point;
 import net.runelite.api.Projectile;
 import net.runelite.api.Renderable;
 import net.runelite.api.Tile;
@@ -262,6 +263,10 @@ public class LiveCaptureTest {
 
         when(client.getTickCount()).thenReturn(1);
         when(tile.getGameObjects()).thenReturn(new GameObject[0]);
+        when(fire.getWorldView()).thenReturn(view);
+        when(fire.getSceneMinLocation()).thenReturn(new Point(0, 0));
+        when(fire.getSceneMaxLocation()).thenReturn(new Point(0, 0));
+        capture.terrain.sceneryChanged(fire);
         JsonObject despawn = capture.frame(false);
         assertFalse(despawn.has("actors"));
         assertEquals(initial.get("id"), despawn.getAsJsonArray("removed").get(0));

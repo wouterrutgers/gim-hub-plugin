@@ -304,6 +304,46 @@ public class GimHubPlugin extends Plugin {
     }
 
     @Subscribe
+    public void onGameObjectSpawned(GameObjectSpawned event) {
+        live.sceneryChanged(event.getGameObject());
+    }
+
+    @Subscribe
+    public void onGameObjectDespawned(GameObjectDespawned event) {
+        live.sceneryChanged(event.getGameObject());
+    }
+
+    @Subscribe
+    public void onWallObjectSpawned(WallObjectSpawned event) {
+        live.sceneryChanged(event.getWallObject());
+    }
+
+    @Subscribe
+    public void onWallObjectDespawned(WallObjectDespawned event) {
+        live.sceneryChanged(event.getWallObject());
+    }
+
+    @Subscribe
+    public void onGroundObjectSpawned(GroundObjectSpawned event) {
+        live.sceneryChanged(event.getGroundObject());
+    }
+
+    @Subscribe
+    public void onGroundObjectDespawned(GroundObjectDespawned event) {
+        live.sceneryChanged(event.getGroundObject());
+    }
+
+    @Subscribe
+    public void onDecorativeObjectSpawned(DecorativeObjectSpawned event) {
+        live.sceneryChanged(event.getDecorativeObject());
+    }
+
+    @Subscribe
+    public void onDecorativeObjectDespawned(DecorativeObjectDespawned event) {
+        live.sceneryChanged(event.getDecorativeObject());
+    }
+
+    @Subscribe
     public void onHitsplatApplied(HitsplatApplied event) {
         live.onHitsplatApplied(event);
     }
