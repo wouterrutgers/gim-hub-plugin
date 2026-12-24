@@ -49,6 +49,16 @@ public interface GimHubConfig extends Config {
     }
 
     @ConfigItem(
+            keyName = "allowLiveViewing",
+            name = "Allow live viewing",
+            description =
+                    "Anyone with your group token can see your health, prayer, inventory, and game scene, including nearby players’ movement and equipment. Only group members have name labels.",
+            section = GROUP_SECTION)
+    default boolean allowLiveViewing() {
+        return true;
+    }
+
+    @ConfigItem(
             keyName = "baseUrlOverride",
             name = "Server base URL override (leave blank to use public server)",
             description =

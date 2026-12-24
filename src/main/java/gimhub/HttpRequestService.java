@@ -86,6 +86,10 @@ public class HttpRequestService {
     }
 
     public HttpResponse post(String url, String authToken, Object requestBody) {
+        return post(url, authToken, requestBody, null, false);
+    }
+
+    HttpResponse post(String url, String authToken, Object requestBody, String session, boolean connected) {
         String requestJson = gson.toJson(requestBody);
         RequestBody body = new RequestBody() {
             @Override
@@ -109,9 +113,24 @@ public class HttpRequestService {
             }
         };
 
-        Request request = buildRequest(url, authToken).post(body).build();
+        Request.Builder request = buildRequest(url, authToken).post(body);
+        if (session != null) {
+            request.header("X-Live-Session", session);
+            if (connected) request.header("X-Live-Connected", "1");
+        }
+        return executeRequest(request.build(), "POST", url, requestJson);
+    }
 
-        return executeRequest(request, "POST", url, requestJson);
+    Request stopLiveRequest(HttpUrl url, String token, String name, String session) {
+        return buildRequest(url.toString(), token)
+                .header("X-Live-Session", "off")
+                .header("X-Live-Previous", session)
+                .post(RequestBody.create(JSON, gson.toJson(java.util.Map.of("name", name))))
+                .build();
+    }
+
+    void stopLive(Request request) {
+        executeAsync(request, "POST", request.url().toString(), null);
     }
 
     private Request.Builder buildRequest(String url, String authToken) {
@@ -157,6 +176,11 @@ public class HttpRequestService {
 
     private void logRequest(String method, String url, String requestBody, Response response, String responseBody) {
         if (!log.isDebugEnabled()) {
+            return;
+        }
+
+        if (response.request().header("X-Live-Session") != null) {
+            log.debug("{} {} -> {}", method, url, response.code());
             return;
         }
 

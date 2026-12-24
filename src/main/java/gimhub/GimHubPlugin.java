@@ -23,6 +23,7 @@ import net.runelite.client.plugins.loottracker.LootReceived;
 import net.runelite.client.task.Schedule;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.ImageUtil;
 
 @Slf4j
@@ -63,6 +64,12 @@ public class GimHubPlugin extends Plugin {
     @Inject
     private ConfigManager configManager;
 
+    @Inject
+    private OverlayManager overlayManager;
+
+    @Inject
+    private LiveStream live;
+
     private NavigationButton companionNavigation;
     private volatile int companionGeneration;
 
@@ -71,6 +78,7 @@ public class GimHubPlugin extends Plugin {
 
     @Override
     protected void startUp() throws Exception {
+        overlayManager.add(live);
         int generation = ++companionGeneration;
         SwingUtilities.invokeLater(() -> {
             if (generation != companionGeneration) {
@@ -100,6 +108,8 @@ public class GimHubPlugin extends Plugin {
 
     @Override
     protected void shutDown() throws Exception {
+        live.stop();
+        overlayManager.remove(live);
         companionGeneration++;
         companion.stop();
         SwingUtilities.invokeLater(() -> {
@@ -124,9 +134,12 @@ public class GimHubPlugin extends Plugin {
         }
         if (event.getKey().equals("hideSidebar")) {
             SwingUtilities.invokeLater(this::updateCompanionNavigation);
+        } else if (event.getKey().equals("allowLiveViewing")) {
+            live.stop();
         } else if (event.getKey().equals("groupName")
                 || event.getKey().equals("groupToken")
                 || event.getKey().equals("baseUrlOverride")) {
+            live.stop();
             companion.refresh();
         }
     }
@@ -286,7 +299,20 @@ public class GimHubPlugin extends Plugin {
     }
 
     @Subscribe
+    public void onClientTick(ClientTick event) {
+        live.tick();
+    }
+
+    @Subscribe
+    public void onHitsplatApplied(HitsplatApplied event) {
+        live.onHitsplatApplied(event);
+    }
+
+    @Subscribe
     private void onGameStateChanged(GameStateChanged event) {
+        if (event.getGameState() != GameState.LOGGED_IN && event.getGameState() != GameState.LOADING) {
+            live.stop();
+        }
         dataManager.onGameStateChanged(event);
     }
 

@@ -48,6 +48,9 @@ public class DataManager {
     @Inject
     private ApiUrlBuilder apiUrlBuilder;
 
+    @Inject
+    private LiveStream live;
+
     private boolean isMemberInGroup = false;
     private int skipNextNAttempts = 0;
 
@@ -248,6 +251,8 @@ public class DataManager {
 
     /** Call from the Client thread. Releases state updates to the request thread. */
     public void stageForSubmitToAPI() {
+        if (config.allowLiveViewing())
+            live.enable(state, config.authorizationToken().trim());
         FlatState full = state.flatten();
         FlatState trimmed = full;
 
@@ -320,12 +325,15 @@ public class DataManager {
         Map<String, Object> updates = flat.serialize();
 
         if (!flat.hasChangesBeyondBaseline()) {
+            if (config.allowLiveViewing()) live.check(state, groupToken);
             log.debug("Skip POST: no changes to send (fields={})", updates.size());
             return;
         }
 
         PlayerState submittingState = state;
-        HttpRequestService.HttpResponse response = httpRequestService.post(url, groupToken, updates);
+        HttpRequestService.HttpResponse response = config.allowLiveViewing()
+                ? live.upload(submittingState, url, groupToken, updates)
+                : httpRequestService.post(url, groupToken, updates);
         if (response.isSuccessful() && submittingState != null && flat.fields.containsKey("activity_updates")) {
             submittingState.activityTimeline.acknowledge((ActivityUpdates) flat.fields.get("activity_updates"));
         }
