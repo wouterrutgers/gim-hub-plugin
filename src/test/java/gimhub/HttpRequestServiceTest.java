@@ -14,7 +14,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import net.runelite.api.Client;
 import net.runelite.client.RuneLiteProperties;
@@ -103,8 +102,7 @@ public class HttpRequestServiceTest {
         Client client = mock(Client.class);
         ApiUrlBuilder urls = mock(ApiUrlBuilder.class);
         when(urls.getGroupUrl("live/check")).thenReturn(server.url("/api/group/iron/live/check"));
-        LiveStream stream = new LiveStream(
-                client, new Gson(), httpRequestService, urls, new OkHttpClient(), mock(ScheduledExecutorService.class));
+        LiveStream stream = new LiveStream(client, new Gson(), httpRequestService, urls, new OkHttpClient());
         DataManager.PlayerState player =
                 new DataManager.PlayerState("Alice", RuneScapeProfileType.STANDARD, 1L, "iron");
         String url = server.url("/live").toString().replace("http:", "ws:");

@@ -14,7 +14,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
 import javax.inject.Inject;
@@ -44,13 +45,13 @@ final class LiveStream extends Overlay {
     private final HttpRequestService http;
     private final ApiUrlBuilder urls;
     private final OkHttpClient sockets;
-    private final ScheduledExecutorService executor;
 
     private PlayerState owner;
     private String session;
     private Request stopRequest;
     private long checkedAt;
     private WebSocket socket;
+    private ExecutorService encoder;
     private long lastHeartbeat;
     private volatile int viewers;
     private LiveCapture capture;
@@ -60,18 +61,11 @@ final class LiveStream extends Overlay {
     private long lastFrame;
 
     @Inject
-    LiveStream(
-            Client client,
-            Gson gson,
-            HttpRequestService http,
-            ApiUrlBuilder urls,
-            OkHttpClient okHttp,
-            ScheduledExecutorService executor) {
+    LiveStream(Client client, Gson gson, HttpRequestService http, ApiUrlBuilder urls, OkHttpClient okHttp) {
         this.client = client;
         this.gson = gson;
         this.http = http;
         this.urls = urls;
-        this.executor = executor;
         this.sockets = okHttp.newBuilder().followRedirects(false).build();
         setPosition(OverlayPosition.TOP_LEFT);
     }
@@ -98,6 +92,8 @@ final class LiveStream extends Overlay {
     private void disconnect() {
         if (socket != null) socket.cancel();
         socket = null;
+        if (encoder != null) encoder.shutdownNow();
+        encoder = null;
         viewers = 0;
         members = null;
         capture = null;
@@ -157,6 +153,8 @@ final class LiveStream extends Overlay {
         if (!base.newBuilder().encodedPath("/live").build().equals(request.url())) return;
         String auth = gson.toJson(Map.of("ticket", result.get("ticket").getAsString()));
         lastHeartbeat = System.nanoTime();
+        // RuneLite's shared scheduler can be blocked by a pending HTTP upload.
+        encoder = Executors.newSingleThreadExecutor(task -> new Thread(task, "GIM Hub live encoder"));
         socket = sockets.newWebSocket(request, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket ws, Response response) {
@@ -231,7 +229,7 @@ final class LiveStream extends Overlay {
             WebSocket target = socket;
             encoding = true;
             snapshot = false;
-            executor.execute(() -> send(target, frame));
+            encoder.execute(() -> send(target, frame));
         } catch (RuntimeException e) {
             log.debug("Live capture stopped", e);
             disconnect();
