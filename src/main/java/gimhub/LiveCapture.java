@@ -32,8 +32,8 @@ import net.runelite.api.Perspective;
 import net.runelite.api.Player;
 import net.runelite.api.PlayerComposition;
 import net.runelite.api.Projectile;
-import net.runelite.api.Renderable;
 import net.runelite.api.Skill;
+import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.clan.ClanID;
 import net.runelite.api.clan.ClanSettings;
@@ -51,7 +51,7 @@ final class LiveCapture {
     private final Map<String, Integer> members = new HashMap<>();
     private final Map<Actor, List<Hitsplat>> hits = new IdentityHashMap<>();
     private final long started = System.nanoTime();
-    private final Map<Renderable, State> actors = new IdentityHashMap<>();
+    private final Map<Object, State> actors = new IdentityHashMap<>();
     private long lastSent;
     private int sample;
     private int sequence;
@@ -60,6 +60,8 @@ final class LiveCapture {
     private JsonArray lastCamera;
     private int serial;
     private WorldView scene;
+    private WorldEntity boat;
+    private int boatHeight;
     private int baseX;
     private int baseY;
     private int plane;
@@ -89,20 +91,34 @@ final class LiveCapture {
         if (client.getGameState() != GameState.LOGGED_IN
                 || player == null
                 || view == null
-                || player.getWorldView() != view
                 || client.getViewportWidth() <= 0
                 || client.getViewportHeight() <= 0
                 || client.getScale() <= 0) {
             scene = null;
             return null;
         }
+        WorldView playerView = player.getWorldView();
+        LocalPoint center = player.getLocalLocation();
+        WorldEntity currentBoat = null;
+        if (playerView != view) {
+            currentBoat = view.worldEntities().byIndex(playerView.getId());
+            if (currentBoat == null) {
+                scene = null;
+                return null;
+            }
+            center = currentBoat.transformToMainWorld(center);
+            LocalPoint origin = currentBoat.getLocalLocation();
+            boatHeight = view.getTileHeight(origin.getX(), origin.getY(), view.getPlane());
+        }
         if (scene != view
+                || boat != currentBoat
                 || local != player
                 || baseX != view.getBaseX()
                 || baseY != view.getBaseY()
                 || plane != view.getPlane()) {
             snapshot = true;
             local = player;
+            boat = currentBoat;
             scene = view;
             baseX = view.getBaseX();
             baseY = view.getBaseY();
@@ -138,9 +154,9 @@ final class LiveCapture {
             frame.add("hud", delta);
             lastHud = hud;
         }
-        JsonArray ground = terrain.update(snapshot);
+        JsonArray ground = terrain.update(snapshot, center, boat == null ? null : playerView);
         if (ground != null) frame.add("terrain", ground);
-        JsonArray changed = actors(player);
+        JsonArray changed = actors(player, center);
         if (changed.size() > 0) frame.add("actors", changed);
         JsonArray removed = new JsonArray();
         actors.values().removeIf(state -> {
@@ -200,26 +216,17 @@ final class LiveCapture {
         return levels;
     }
 
-    private JsonArray actors(Player player) {
+    private JsonArray actors(Player player, LocalPoint center) {
         int cycle = client.getGameCycle();
         hits.values().removeIf(list -> {
             list.removeIf(hit -> hit.getDisappearsOnGameCycle() <= cycle);
             return list.isEmpty();
         });
         JsonArray result = new JsonArray();
-        LocalPoint center = player.getLocalLocation();
         visible = 0;
         actor(result, player, "self", member(player, true));
-        for (NPC npc : scene.npcs()) {
-            if (visible >= 2048) break;
-            if (npc.getLocalLocation().distanceTo(center) <= RANGE) actor(result, npc, "n", null);
-        }
-        for (Player other : scene.players()) {
-            if (visible >= 2048) break;
-            if (other != player && other.getLocalLocation().distanceTo(center) <= RANGE) {
-                actor(result, other, "p", member(other, false));
-            }
-        }
+        if (boat != null) nearbyActors(result, boat.getWorldView(), player.getLocalLocation());
+        nearbyActors(result, scene, center);
         for (Projectile projectile : client.getProjectiles()) {
             if (visible >= 2048) break;
             if (projectile.getStartCycle() > cycle
@@ -248,15 +255,26 @@ final class LiveCapture {
             Transform transform = new Transform(point.getX(), point.getY(), effect.getZ(), 0, null, null);
             draw(result, effect, "g", transform, pose);
         }
-        for (LiveTerrain.AnimatedScenery scenery : terrain.animated) {
+        for (LiveTerrain.MovingScenery scenery : terrain.moving) {
             if (visible >= 2048) break;
-            Pose pose = new Pose("objects", scenery.id, scenery.object.getAnimation(), scenery.object.getAnimFrame());
+            Pose pose = new Pose(
+                    "objects",
+                    scenery.id,
+                    scenery.animation == null ? null : scenery.animation.getAnimation(),
+                    scenery.animation == null ? 0 : scenery.animation.getAnimFrame());
             pose.part = scenery.part;
             pose.type = scenery.type;
             pose.rotation = scenery.rotation;
             pose.region = scenery.region;
-            Transform transform = new Transform(scenery.x, scenery.y, scenery.z, scenery.orientation, null, null);
-            draw(result, scenery.object, "scenery:", transform, pose);
+            Transform transform = scenery.onBoat
+                    ? onDeck(
+                            new LocalPoint(scenery.x, scenery.y, boat.getWorldView()),
+                            scenery.z,
+                            scenery.orientation,
+                            null,
+                            null)
+                    : new Transform(scenery.x, scenery.y, scenery.z, scenery.orientation, null, null);
+            draw(result, scenery.key, "scenery:", transform, pose);
         }
         return result;
     }
@@ -275,11 +293,34 @@ final class LiveCapture {
         return roster != null && roster.findMember(name) != null ? id : null;
     }
 
+    private void nearbyActors(JsonArray result, WorldView view, LocalPoint center) {
+        for (NPC npc : view.npcs()) {
+            if (visible >= 2048) break;
+            if (npc.getLocalLocation().distanceTo(center) <= RANGE) actor(result, npc, "n", null);
+        }
+        for (Player other : view.players()) {
+            if (visible >= 2048) break;
+            if (other != local && other.getLocalLocation().distanceTo(center) <= RANGE) {
+                actor(result, other, "p", member(other, false));
+            }
+        }
+    }
+
+    private Transform onDeck(LocalPoint point, int z, int yaw, Integer member, JsonArray amounts) {
+        LocalPoint world = boat.transformToMainWorld(point);
+        return new Transform(
+                world.getX(), world.getY(), z + boatHeight, (yaw + boat.getOrientation()) & 2047, member, amounts);
+    }
+
     private void actor(JsonArray result, Actor actor, String prefix, Integer member) {
         LocalPoint point = actor.getLocalLocation();
         if (!point.isInScene()) return;
-        int z = Perspective.getFootprintTileHeight(client, point, plane, actor.getFootprintSize())
-                - actor.getAnimationHeightOffset();
+        WorldView deck = boat == null ? null : boat.getWorldView();
+        boolean onBoat = deck != null && actor.getWorldView() == deck;
+        int z = onBoat
+                ? deck.getTileHeight(point.getX(), point.getY(), deck.getPlane())
+                : Perspective.getFootprintTileHeight(client, point, plane, actor.getFootprintSize());
+        z -= actor.getAnimationHeightOffset();
         Pose pose = actor instanceof NPC
                 ? new Pose("npcs", ((NPC) actor).getId(), actor.getAnimation(), actor.getAnimationFrame())
                 : new Pose("player", -1, actor.getAnimation(), actor.getAnimationFrame());
@@ -300,8 +341,9 @@ final class LiveCapture {
             amounts = new JsonArray();
             for (Hitsplat hit : hits.get(actor)) amounts.add(hit.getAmount());
         }
-        Transform transform =
-                new Transform(point.getX(), point.getY(), z, actor.getCurrentOrientation(), member, amounts);
+        Transform transform = onBoat
+                ? onDeck(point, z, actor.getCurrentOrientation(), member, amounts)
+                : new Transform(point.getX(), point.getY(), z, actor.getCurrentOrientation(), member, amounts);
         draw(result, actor, prefix, transform, pose);
     }
 
@@ -357,7 +399,7 @@ final class LiveCapture {
         return result;
     }
 
-    private void draw(JsonArray result, Renderable renderable, String prefix, Transform transform, Pose pose) {
+    private void draw(JsonArray result, Object renderable, String prefix, Transform transform, Pose pose) {
         State state = actors.get(renderable);
         if (state == null) {
             state = new State(renderable == local ? "self" : prefix + ++serial);

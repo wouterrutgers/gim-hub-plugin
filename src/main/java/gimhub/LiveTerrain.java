@@ -1,7 +1,9 @@
 package gimhub;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -35,8 +37,10 @@ final class LiveTerrain {
     private static final int WIDTH = Constants.SCENE_SIZE / SIZE;
 
     @RequiredArgsConstructor
-    static final class AnimatedScenery {
-        final DynamicObject object;
+    static final class MovingScenery {
+        final Object key;
+        final DynamicObject animation;
+        final boolean onBoat;
         final int id;
         final int x;
         final int y;
@@ -89,16 +93,27 @@ final class LiveTerrain {
         // Colours include seasonal changes and house themes. -1 resumes cache paint.
         private JsonArray paint(Tile[][] layer) {
             JsonArray runs = new JsonArray();
-            int previous = -1;
+            JsonElement unpainted = new JsonPrimitive(-1);
+            JsonElement previous = unpainted;
             for (int i = 0; i < SIZE; i++) {
                 for (int j = 0; j < SIZE; j++) {
                     Tile tile = x + i < layer.length && y + j < layer[x + i].length ? layer[x + i][y + j] : null;
                     SceneTilePaint paint = tile == null ? null : tile.getSceneTilePaint();
-                    int color = -1;
+                    JsonElement color = unpainted;
                     if (paint != null && paint.getTexture() == -1 && paint.getNeColor() != 12345678) {
-                        color = paint.getSwColor();
+                        int sw = paint.getSwColor();
+                        if (sw == paint.getSeColor() && sw == paint.getNeColor() && sw == paint.getNwColor()) {
+                            color = new JsonPrimitive(sw);
+                        } else {
+                            JsonArray corners = new JsonArray(4);
+                            corners.add(sw);
+                            corners.add(paint.getSeColor());
+                            corners.add(paint.getNeColor());
+                            corners.add(paint.getNwColor());
+                            color = corners;
+                        }
                     }
-                    if (color != previous) {
+                    if (!color.equals(previous)) {
                         runs.add(i * SIZE + j);
                         runs.add(color);
                         previous = color;
@@ -142,7 +157,7 @@ final class LiveTerrain {
         }
     }
 
-    final List<AnimatedScenery> animated = new ArrayList<>();
+    final List<MovingScenery> moving = new ArrayList<>();
     private final Client client;
     private Scene scene;
     private int plane;
@@ -158,9 +173,8 @@ final class LiveTerrain {
         this.client = client;
     }
 
-    JsonArray update(boolean snapshot) {
+    JsonArray update(boolean snapshot, LocalPoint point, WorldView boat) {
         WorldView view = client.getTopLevelWorldView();
-        LocalPoint point = client.getLocalPlayer().getLocalLocation();
         int x = point.getSceneX();
         int y = point.getSceneY();
         boolean reset = scene != view.getScene()
@@ -191,7 +205,7 @@ final class LiveTerrain {
             }
         }
 
-        animated.clear();
+        moving.clear();
         seen.clear();
         byte[][][] settings = view.getTileSettings();
         int[][][] heights = view.isInstance() ? view.getTileHeights() : null;
@@ -211,6 +225,18 @@ final class LiveTerrain {
                 chunk.fresh = false;
             }
             chunk.changed = false;
+        }
+        // Boat pieces move with the deck, independently of the surrounding terrain chunks.
+        if (boat != null) {
+            // The hull is below the walkable deck.
+            Tile[][][] levels = boat.getScene().getTiles();
+            for (int level = 0; level <= boat.getPlane(); level++) {
+                for (Tile[] row : levels[level]) {
+                    for (Tile tile : row) {
+                        if (tile != null) collect(null, tile);
+                    }
+                }
+            }
         }
         return snapshot || delta.size() != 0 ? delta : null;
     }
@@ -309,18 +335,31 @@ final class LiveTerrain {
         int z = object.getZ();
         int type = config & 31;
         int rotation = config >>> 6 & 3;
-        if (renderable instanceof DynamicObject) {
-            DynamicObject dynamic = (DynamicObject) renderable;
+        DynamicObject dynamic = renderable instanceof DynamicObject ? (DynamicObject) renderable : null;
+        if (dynamic != null) {
             ObjectComposition definition = client.getObjectDefinition(id);
             if (definition.getImpostorIds() != null) {
                 ObjectComposition transformed = definition.getImpostor();
                 if (transformed == null) return;
                 id = transformed.getId();
             }
-            if (dynamic.getAnimation() != null) {
-                animated.add(new AnimatedScenery(dynamic, id, x, y, z, yaw, part, type, rotation, chunk.template >> 8));
-                return;
-            }
+        }
+        boolean onBoat = chunk == null;
+        if (onBoat || dynamic != null && dynamic.getAnimation() != null) {
+            moving.add(new MovingScenery(
+                    part == 0 ? object : renderable,
+                    dynamic,
+                    onBoat,
+                    id,
+                    x,
+                    y,
+                    z,
+                    yaw,
+                    part,
+                    type,
+                    rotation,
+                    onBoat ? -1 : chunk.template >> 8));
+            return;
         }
 
         chunk.append(id);

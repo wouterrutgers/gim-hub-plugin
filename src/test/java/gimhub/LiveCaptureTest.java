@@ -24,7 +24,9 @@ import net.runelite.api.NPCComposition;
 import net.runelite.api.NpcOverrides;
 import net.runelite.api.Player;
 import net.runelite.api.Projectile;
+import net.runelite.api.Renderable;
 import net.runelite.api.Tile;
+import net.runelite.api.WorldEntity;
 import net.runelite.api.WorldView;
 import net.runelite.api.clan.ClanID;
 import net.runelite.api.clan.ClanMember;
@@ -63,6 +65,108 @@ public class LiveCaptureTest {
         when(view.getScene().getTiles()).thenReturn(new Tile[][][] {{{tile}}});
         when(tile.getGameObjects()).thenReturn(new GameObject[0]);
         when(view.getTileHeights()).thenReturn(new int[1][9][9]);
+    }
+
+    @Test
+    public void sailingMovesPassengersCrewAndHullTogetherUntilDisembarking() {
+        LocalPoint shore = player.getLocalLocation();
+        capture.frame(true);
+
+        WorldEntity boat = view.worldEntities().byIndex(7);
+        WorldView deck = boat.getWorldView();
+        when(deck.getId()).thenReturn(7);
+        when(deck.getPlane()).thenReturn(1);
+        when(player.getWorldView()).thenReturn(deck);
+        LocalPoint aboard = new LocalPoint(192, 64, deck);
+        when(player.getLocalLocation()).thenReturn(aboard);
+        when(player.getCurrentOrientation()).thenReturn(1792);
+        when(deck.getTileHeight(192, 64, 1)).thenReturn(-40);
+        LocalPoint origin = LocalPoint.fromScene(46, 1, view);
+        when(boat.getLocalLocation()).thenReturn(origin);
+        when(boat.getOrientation()).thenReturn(512);
+        when(view.getTileHeight(origin.getX(), origin.getY(), 0)).thenReturn(-80);
+        when(view.getScene().getTiles()).thenReturn(new Tile[1][48][8]);
+        when(boat.transformToMainWorld(aboard)).thenReturn(origin.dy(-128));
+
+        NPC crew = mock(NPC.class, RETURNS_DEEP_STUBS);
+        LocalPoint station = new LocalPoint(320, 64, deck);
+        when(deck.npcs().iterator())
+                .thenAnswer(call -> Collections.singleton(crew).iterator());
+        when(crew.getWorldView()).thenReturn(deck);
+        when(crew.getLocalLocation()).thenReturn(station);
+        when(crew.getSpotAnims().iterator()).thenReturn(Collections.emptyIterator());
+        when(crew.getModelOverrides()).thenReturn(null);
+        when(deck.getTileHeight(320, 64, 1)).thenReturn(-32);
+        when(boat.transformToMainWorld(station)).thenReturn(origin.dy(-256));
+
+        Player passenger = mock(Player.class, RETURNS_DEEP_STUBS);
+        when(deck.players().iterator())
+                .thenAnswer(call -> java.util.List.of(player, passenger).iterator());
+        when(passenger.getWorldView()).thenReturn(deck);
+        when(passenger.getLocalLocation()).thenReturn(station);
+        when(passenger.getSpotAnims().iterator()).thenReturn(Collections.emptyIterator());
+        when(passenger.getName()).thenReturn("Passenger");
+
+        Tile tile = mock(Tile.class);
+        when(deck.getScene().getTiles()).thenReturn(new Tile[][][] {{{tile}}, {{null}}});
+        GameObject hull = mock(GameObject.class);
+        when(tile.getGameObjects()).thenReturn(new GameObject[] {hull});
+        when(hull.getHash()).thenReturn(2L << 16);
+        when(hull.getRenderable()).thenReturn(mock(Renderable.class));
+        when(hull.getConfig()).thenReturn(10);
+        when(hull.getX()).thenReturn(64);
+        when(hull.getY()).thenReturn(64);
+        LocalPoint keel = new LocalPoint(64, 64, deck);
+        when(boat.transformToMainWorld(keel)).thenReturn(origin);
+
+        JsonObject first = capture.frame(false);
+        assertTrue(first.has("reset"));
+        assertEquals(
+                1024,
+                first.getAsJsonArray("terrain")
+                        .get(0)
+                        .getAsJsonObject()
+                        .getAsJsonObject("source")
+                        .get("x")
+                        .getAsInt());
+        JsonArray actors = first.getAsJsonArray("actors");
+        JsonObject sailor = actors.get(0).getAsJsonObject();
+        assertEquals(origin.getY() - 128, sailor.get("y").getAsInt());
+        assertEquals(-120, sailor.get("z").getAsInt());
+        assertEquals(256, sailor.get("yaw").getAsInt());
+        JsonObject crewmate = actors.get(1).getAsJsonObject();
+        assertEquals("npcs", crewmate.getAsJsonObject("source").get("kind").getAsString());
+        assertEquals(origin.getY() - 256, crewmate.get("y").getAsInt());
+        assertEquals(-112, crewmate.get("z").getAsInt());
+        assertEquals(512, crewmate.get("yaw").getAsInt());
+        JsonObject guest = actors.get(2).getAsJsonObject();
+        assertEquals("player", guest.getAsJsonObject("source").get("kind").getAsString());
+        assertEquals(crewmate.get("y"), guest.get("y"));
+        assertFalse(guest.has("member"));
+        assertFalse(first.toString().contains("Passenger"));
+        JsonObject vessel = actors.get(3).getAsJsonObject();
+        assertEquals(origin.getX(), vessel.get("x").getAsInt());
+        assertEquals(-80, vessel.get("z").getAsInt());
+        assertEquals(512, vessel.get("yaw").getAsInt());
+
+        when(boat.transformToMainWorld(aboard)).thenReturn(origin.dy(-128).dx(64));
+        when(boat.transformToMainWorld(station)).thenReturn(origin.dy(-256).dx(64));
+        when(boat.transformToMainWorld(keel)).thenReturn(origin.dx(64));
+        JsonArray moves = capture.frame(false).getAsJsonArray("actors");
+        assertEquals(4, moves.size());
+        for (int i = 0; i < moves.size(); i++) {
+            assertEquals(
+                    actors.get(i).getAsJsonObject().get("id"),
+                    moves.get(i).getAsJsonArray().get(0));
+            assertEquals(
+                    origin.getX() + 64, moves.get(i).getAsJsonArray().get(1).getAsInt());
+        }
+
+        when(player.getWorldView()).thenReturn(view);
+        when(player.getLocalLocation()).thenReturn(shore);
+        JsonObject landed = capture.frame(false);
+        assertTrue(landed.has("reset"));
+        assertEquals(1, landed.getAsJsonArray("actors").size());
     }
 
     @Test

@@ -39,7 +39,7 @@ public class LiveTerrainTest {
         templates[0][0][0] = 2 << 24 | 9 << 14 | 18 << 3 | 1 << 1;
         when(view.getInstanceTemplateChunks()).thenReturn(templates);
         move(0);
-        JsonArray first = terrain.update(true);
+        JsonArray first = update(true);
         assertEquals(5, first.size());
         JsonObject interior = first.get(0).getAsJsonObject();
         JsonObject source = interior.getAsJsonObject("source");
@@ -48,20 +48,20 @@ public class LiveTerrainTest {
         assertEquals(1024, source.get("y").getAsInt());
         assertEquals(-240, source.get("height").getAsInt());
         assertEquals(37, source.get("floor").getAsInt());
-        assertNull(terrain.update(false));
+        assertNull(update(false));
 
         move(4);
-        assertNull(terrain.update(false));
+        assertNull(update(false));
         move(8);
-        JsonArray delta = terrain.update(false);
+        JsonArray delta = update(false);
         assertEquals(1, delta.size());
-        JsonArray snapshot = terrain.update(true);
+        JsonArray snapshot = update(true);
         assertEquals(6, snapshot.size());
         assertEquals(interior, snapshot.get(0));
         assertEquals(delta.get(0), snapshot.get(5));
 
         move(44);
-        JsonArray removed = terrain.update(false);
+        JsonArray removed = update(false);
         assertEquals(1, removed.size());
         assertEquals(-interior.get("id").getAsInt(), removed.get(0).getAsInt());
     }
@@ -79,6 +79,9 @@ public class LiveTerrainTest {
         when(tile.getSceneTilePaint()).thenReturn(paint);
         when(paint.getTexture()).thenReturn(-1);
         when(paint.getSwColor()).thenReturn(1234);
+        when(paint.getSeColor()).thenReturn(1235);
+        when(paint.getNeColor()).thenReturn(1236);
+        when(paint.getNwColor()).thenReturn(1237);
         when(object.getId()).thenReturn(10);
         when(object.getHash()).thenReturn(2L << 16);
         when(object.getConfig()).thenReturn(11 | 3 << 6);
@@ -92,11 +95,12 @@ public class LiveTerrainTest {
         ObjectComposition state = definition.getImpostor();
         when(state.getId()).thenReturn(20);
 
-        JsonArray first = terrain.update(true);
+        JsonArray first = update(true);
         assertEquals(2, first.size());
         JsonObject chunk = first.get(0).getAsJsonObject();
         JsonArray colors = chunk.getAsJsonObject("source").getAsJsonArray("paint");
-        assertEquals(1234, colors.get(1).getAsInt());
+        JsonArray corners = colors.get(1).getAsJsonArray();
+        for (int i = 0; i < 4; i++) assertEquals(1234 + i, corners.get(i).getAsInt());
         assertEquals(-1, colors.get(3).getAsInt());
         JsonArray objects = chunk.getAsJsonObject("source").getAsJsonArray("objects");
         JsonArray expected = new JsonArray();
@@ -104,10 +108,10 @@ public class LiveTerrainTest {
         assertEquals(1, objects.size());
         assertEquals(expected, objects.get(0));
         when(client.getTickCount()).thenReturn(1, 2, 3);
-        assertNull(terrain.update(false));
+        assertNull(update(false));
 
         when(state.getId()).thenReturn(21);
-        JsonArray changed = terrain.update(false);
+        JsonArray changed = update(false);
         assertEquals(1, changed.size());
         JsonObject updated = changed.get(0).getAsJsonObject();
         assertEquals(chunk.get("id"), updated.get("id"));
@@ -122,9 +126,13 @@ public class LiveTerrainTest {
                         .getAsInt());
 
         when(definition.getImpostor()).thenReturn(null);
-        JsonArray removed = terrain.update(false);
+        JsonArray removed = update(false);
         assertEquals(1, removed.size());
         assertFalse(removed.get(0).getAsJsonObject().getAsJsonObject("source").has("objects"));
+    }
+
+    private JsonArray update(boolean snapshot) {
+        return terrain.update(snapshot, client.getLocalPlayer().getLocalLocation(), null);
     }
 
     private void move(int x) {
