@@ -53,6 +53,7 @@ final class LiveStream extends Overlay {
     private long checkedAt;
     private WebSocket socket;
     private ExecutorService encoder;
+    private LiveFrameBuffer buffer;
     private long lastHeartbeat;
     private volatile int viewers;
     private LiveCapture capture;
@@ -95,6 +96,7 @@ final class LiveStream extends Overlay {
         socket = null;
         if (encoder != null) encoder.shutdownNow();
         encoder = null;
+        buffer = null;
         viewers = 0;
         members = null;
         capture = null;
@@ -155,6 +157,7 @@ final class LiveStream extends Overlay {
         String auth = gson.toJson(Map.of("ticket", result.get("ticket").getAsString()));
         lastHeartbeat = System.nanoTime();
         // RuneLite's shared scheduler can be blocked by a pending HTTP upload.
+        buffer = new LiveFrameBuffer();
         encoder = Executors.newSingleThreadExecutor(task -> new Thread(task, "GIM Hub live encoder"));
         socket = sockets.newWebSocket(request, new WebSocketListener() {
             @Override
@@ -218,13 +221,21 @@ final class LiveStream extends Overlay {
             disconnect();
             return;
         }
-        if (viewers == 0 || encoding || now - lastFrame < FRAME_INTERVAL || socket.queueSize() > 0) return;
+        if (viewers == 0) return;
         if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null) return;
         if (client.getAccountHash() != owner.accountHash
                 || !owner.ownedPlayer.equals(client.getLocalPlayer().getName())) {
             stop();
             return;
         }
+        if (socket.queueSize() == 0) {
+            ByteString ready = buffer.poll(now);
+            if (ready != null && !socket.send(ready)) {
+                disconnect();
+                return;
+            }
+        }
+        if (encoding || now - lastFrame < FRAME_INTERVAL) return;
         lastFrame = now;
         try {
             if (capture == null) capture = new LiveCapture(client, members);
@@ -234,14 +245,14 @@ final class LiveStream extends Overlay {
             WebSocket target = socket;
             encoding = true;
             snapshot = false;
-            encoder.execute(() -> send(target, frame));
+            encoder.execute(() -> encode(target, frame));
         } catch (RuntimeException e) {
             log.debug("Live capture stopped", e);
             disconnect();
         }
     }
 
-    private void send(WebSocket target, JsonObject frame) {
+    private void encode(WebSocket target, JsonObject frame) {
         try {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             output.write(frame.has("reset") ? 1 : 0);
@@ -253,7 +264,11 @@ final class LiveStream extends Overlay {
             synchronized (this) {
                 if (socket != target) return;
                 encoding = false;
-                if (!target.send(bytes)) disconnect();
+                // Dropping a delta would invalidate all following frames.
+                if (!buffer.offer(bytes, System.nanoTime())) {
+                    log.debug("Live frame buffer full");
+                    disconnect();
+                }
             }
         } catch (IOException | RuntimeException e) {
             disconnectIfCurrent(target);
